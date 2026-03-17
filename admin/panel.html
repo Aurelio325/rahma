@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Админ‑панель</title>
+    <style>
+        table { border-collapse: collapse; width: 100%; margin-top: 20px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+        th { background-color: #f2f2f2; }
+        .status-new     { background-color: #fff3cd; color: #856404; }
+        .status-read    { background-color: #d4edda; color: #155724; }
+        .actions button { margin-right: 6px; cursor: pointer; }
+        button { margin: 4px; padding: 6px 12px; }
+    </style>
+</head>
+<body>
+
+<h2>Админ‑панель — Обращения</h2>
+
+<button id="logout">Выйти</button>
+
+<h3>Сортировка</h3>
+<button id="sortDateNew">По дате (новые → старые)</button>
+<button id="sortDateOld">По дате (старые → новые)</button>
+<button id="sortFio">По ФИО (А → Я)</button>
+<button id="sortStatus">По статусу</button>
+
+<br><br>
+
+<table border="1" cellpadding="5" cellspacing="0">
+    <thead>
+        <tr>
+            <th>ФИО</th>
+            <th>Телефон</th>
+            <th>Категория / Услуга</th>
+            <th>Текст / Комментарий</th>
+            <th>Дата подачи</th>
+            <th>Желаемая дата/время</th>
+            <th>Статус</th>
+            <th>Действия</th>
+        </tr>
+    </thead>
+    <tbody id="appealsTable"></tbody>
+</table>
+
+
+<script type="module">
+    
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import { getFirestore, collection, onSnapshot, query, orderBy, doc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyCljEPN0hCf7m8jCwrrxMJpEbe-hMtjnjk",
+        authDomain: "rahma-fbdd9.firebaseapp.com",
+        projectId: "rahma-fbdd9",
+        storageBucket: "rahma-fbdd9.firebasestorage.app",
+        messagingSenderId: "610036723432",
+        appId: "1:610036723432:web:417c7998a2e6ee2fb6235d",
+        measurementId: "G-1VJXFLRCLE"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    
+    if (localStorage.getItem("admin") !== "true") {
+        alert("Доступ запрещён. Войдите в админ-панель.");
+        window.location.href = "login.html";
+    }
+
+  
+    document.getElementById("logout").addEventListener("click", () => {
+        localStorage.removeItem("admin");
+        window.location.href = "login.html";
+    });
+
+
+    const tableBody = document.getElementById("appealsTable");
+    let allAppeals = [];  
+
+
+    const q = query(collection(db, "online-requests"), orderBy("createdAt", "desc"));
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+        allAppeals = [];
+
+        snapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            allAppeals.push({
+                id: docSnap.id,
+                ...data,
+                createdAt: data.createdAt ? data.createdAt.toDate() : new Date(),
+                read: data.read ?? false
+            });
+        });
+
+        renderTable(allAppeals);  
+    }, (error) => {
+        console.error("Ошибка прослушки:", error);
+        tableBody.innerHTML = "<tr><td colspan='8'>Ошибка загрузки данных</td></tr>";
+    });
+
+
+    function renderTable(appeals) {
+        tableBody.innerHTML = "";
+
+        if (appeals.length === 0) {
+            tableBody.innerHTML = "<tr><td colspan='8'>Заявок пока нет</td></tr>";
+            return;
+        }
+
+        appeals.forEach(appeal => {
+            const row = document.createElement("tr");
+            row.className = appeal.read ? "status-read" : "status-new";
+
+            const dateStr = appeal.createdAt.toLocaleString("ru-RU", {
+                day: "2-digit", month: "2-digit", year: "numeric",
+                hour: "2-digit", minute: "2-digit"
+            });
+
+            const desired = appeal.date ? `${appeal.date} ${appeal.time || ""}`.trim() : "—";
+
+            row.innerHTML = `
+                <td>${appeal.name || "—"}</td>
+                <td>${appeal.phone || "—"}</td>
+                <td>${appeal.service || "—"}</td>
+                <td>${(appeal.message || "").substring(0, 120)}${(appeal.message || "").length > 120 ? "..." : ""}</td>
+                <td>${dateStr}</td>
+                <td>${desired}</td>
+                <td>${appeal.read ? "Прочитано" : "Новое"}</td>
+                <td class="actions">
+                    <button data-id="${appeal.id}" class="mark-read">Отметить прочитанным</button>
+                    <!-- Можно добавить удаление, если нужно -->
+                </td>
+            `;
+            
+
+            tableBody.appendChild(row);
+        });
+
+        
+        document.querySelectorAll(".mark-read").forEach(btn => {
+            btn.addEventListener("click", async (e) => {
+                const id = e.target.dataset.id;
+                try {
+                    await updateDoc(doc(db, "online-requests", id), {
+                        read: true
+                    });
+          
+                } catch (err) {
+                    console.error("Ошибка обновления статуса:", err);
+                    alert("Не удалось отметить как прочитанное");
+                }
+            });
+        });
+    }
+
+  
+    function sortAndRender(cmp) {
+        const sorted = [...allAppeals].sort(cmp);
+        renderTable(sorted);
+    }
+
+    document.getElementById("sortDateNew").onclick = () => {
+        sortAndRender((a, b) => b.createdAt - a.createdAt);
+    };
+
+    document.getElementById("sortDateOld").onclick = () => {
+        sortAndRender((a, b) => a.createdAt - b.createdAt);
+    };
+
+    document.getElementById("sortFio").onclick = () => {
+        sortAndRender((a, b) => (a.name || "").localeCompare(b.name || ""));
+    };
+
+    document.getElementById("sortStatus").onclick = () => {
+        sortAndRender((a, b) => {
+            if (a.read === b.read) return 0;
+            return a.read ? 1 : -1;   
+        });
+    };
+
+</script>
+
+</body>
+</html>
